@@ -1,0 +1,13 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>远端登录</title><style>
+body{background:#f3f6f4;color:#16382f;font:16px/1.7 system-ui;margin:0}main{max-width:540px;margin:8vh auto;padding:32px}
+small{font-weight:bold;letter-spacing:.14em;color:#146557}h1{margin:10px 0}p{color:#50655e}
+input,button{box-sizing:border-box;width:100%;padding:13px;border:1px solid #b6c9c0;border-radius:9px;font:inherit;margin:6px 0 12px}
+button,a{cursor:pointer;background:#146557;color:white}button:last-of-type{background:transparent;color:#873629}
+a{display:block;padding:12px;text-align:center;border-radius:9px;overflow-wrap:anywhere}[hidden]{display:none}button:disabled{opacity:.6}
+</style><main><small>MAGPIE / CAMOFOX</small><h1>远端登录</h1>
+<p id="status" role="status"></p>
+<section><label>授权链接（选填）<input type="url" placeholder="https://" autocomplete="off"></label>
+<p>请先建立同端口转发。留空时仅打开此页。请在原窗口保留登录流程，完成授权后回到这里关闭。</p>
+<button id="open">打开远端 Camofox 标签页</button></section>
+<a hidden rel="noreferrer"></a><button id="stop">关闭并停服务</button></main><script src="/login.js"></script></html>

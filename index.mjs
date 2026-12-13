@@ -1,0 +1,102 @@
+import {createServer} from 'node:http'
+import {randomUUID} from 'node:crypto'
+import {readFileSync} from 'node:fs'
+
+const page = readFileSync(new URL('./page/login.html',import.meta.url))
+const js = readFileSync(new URL('./page/login.js',import.meta.url))
+
+export function isTrustedLoopbackRequest(req,port){
+  const host='127.0.0.1:'+port
+  return req.socket.remoteAddress==='127.0.0.1' && req.headers.host===host &&
+    (req.method!=='POST' || (req.headers.origin==='http://'+host &&
+      (!req.headers['sec-fetch-site'] || req.headers['sec-fetch-site']==='same-origin')))
+}
+
+export async function start(options={}){
+  const api=new URL(options.api || 'http://127.0.0.1:9377')
+  if(api.protocol!=='https:' && !(api.protocol==='http:' && api.hostname==='127.0.0.1'))
+    throw Error('Use HTTPS or a loopback API tunnel')
+  const userId=options.userId || 'magpie'
+  const sessionKey=randomUUID()
+  let tab, pending, busy=false
+  async function call(path,body){
+    const key=process.env.MAGPIE_CAMOFOX_KEY
+    const r=await fetch(new URL(path,api),{
+      method:body?'POST':'DELETE', redirect:'error', signal:AbortSignal.timeout(20000),
+      headers:{'Content-Type':'application/json',...(key?{Authorization:'Bearer '+key}:{})},
+      body:JSON.stringify(body)
+    })
+    if(!r.ok && !(r.status===404 && !body)) throw Error('API')
+    if(body) return (await r.json()).tabId
+  }
+  const server=createServer(async(req,res)=>{
+    const port=req.socket.localPort
+    const url='http://127.0.0.1:'+port+'/'
+    function send(code,data='',type='text/plain'){
+      res.writeHead(code,{'Content-Type':type+'; charset=utf-8','Cache-Control':'no-store',
+        'Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'"})
+      res.end(data)
+    }
+    if(!isTrustedLoopbackRequest(req,port)) return send(403)
+    if(req.method==='GET'){
+      if(req.url==='/') return send(200,page,'text/html')
+      if(req.url==='/login.js') return send(200,js,'text/javascript')
+      if(req.url==='/mount') return send(200,JSON.stringify({url,port,open:!!tab}),'application/json')
+      return send(404)
+    }
+    if(req.method!=='POST') return send(405)
+    if(req.url==='/claim'){
+      if(!pending || Date.now()>pending.until || req.headers['x-ticket']!==pending.id) return send(410)
+      const link=pending.link
+      pending=null
+      return send(200,link)
+    }
+    if(busy) return send(409,'正在处理，请稍后重试')
+    busy=true
+    try{
+      if(req.url==='/stop'){
+        if(tab) await call('/tabs/'+encodeURIComponent(tab)+'?userId='+encodeURIComponent(userId))
+        pending=tab=null
+        send(200,'已停止本地服务')
+        server.close()
+        return
+      }
+      if(req.url!=='/open') return send(404)
+      if(tab) return send(409,'已有标签页，请先关闭并停服务')
+      let link=''
+      req.setEncoding('utf8')
+      for await(const chunk of req){
+        link+=chunk
+        if(link.length>16384) return send(413)
+      }
+      let target
+      try{if(link) target=new URL(link)}catch{return send(400,'链接格式错误')}
+      if(target && (target.protocol!=='https:' || target.username || target.password)) return send(400,'仅允许 HTTPS 登录链接')
+      if(target) pending={id:randomUUID(),link:target.href,until:Date.now()+120000}
+      const id=await call('/tabs',{userId,sessionKey,url:url+(target?'#'+pending.id:'')})
+      if(typeof id!=='string'|| !/^[\w-]+$/.test(id)) throw Error('tabId')
+      tab=id
+      send(200,'已创建标签页，请在远端确认页面是否加载')
+    }catch{
+      pending=null
+      send(502,'请检查 Camofox API 和隧道。请求超时后请核对远端标签页。')
+    }finally{busy=false}
+  })
+  server.requestTimeout=30000
+  await new Promise((resolve,reject)=>server.once('error',reject).listen(Number(options.port??3496),'127.0.0.1',resolve))
+  server.unref()
+  return server
+}
+
+const slot=Symbol.for('key-zxy.magpie-camofox-login')
+export default {
+  id:'magpie-camofox-login',
+  async server(input,options){
+    const old=await globalThis[slot]
+    if(!old?.listening) {
+      globalThis[slot]=start(options)
+      try{await globalThis[slot]}catch(e){delete globalThis[slot];throw e}
+    }
+    return {}
+  }
+}
