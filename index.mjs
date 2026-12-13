@@ -4,6 +4,7 @@ import {readFileSync,writeFileSync,renameSync,mkdirSync,lstatSync,unlinkSync} fr
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
+import {createLoginProxy} from './proxy.mjs'
 
 const page = readFileSync(new URL('./page/login.html',import.meta.url),'utf8')
 const js = readFileSync(new URL('./page/login.js',import.meta.url),'utf8')
@@ -43,7 +44,7 @@ export async function start(options={},onStop=()=>{}){
   const userId=options.userId || 'magpie'
   const sessionKey=randomUUID()
   const token=randomUUID()
-  let tab, pending, busy=false, stopping=false
+  let tab, pending, proxy, busy=false, stopping=false
   async function call(path,body){
     const key=process.env.MAGPIE_CAMOFOX_KEY
     const r=await fetch(new URL(path,api),{
@@ -70,6 +71,12 @@ export async function start(options={},onStop=()=>{}){
     if(stopping){
       res.setHeader('Connection','close')
       return send(503,'服务已停止，请重新启用插件')
+    }
+    if(req.socket.remoteAddress!=='127.0.0.1' || req.headers.host!=='127.0.0.1:'+port)
+      return send(403,'回环地址或 Host 无效')
+    if(route.startsWith('/p/') || proxy?.fromLoginPage(req)){
+      if(!proxy) return send(403,'没有已授权的本地登录页')
+      return proxy.forward(req,res,send)
     }
     if(!isTrustedLoopbackRequest(req,port,token))
       return send(403,'请求被拒绝，请检查 Host、Origin 和 X-Magpie-Camofox-Token。服务重启后请刷新页面获取新令牌。')
@@ -101,16 +108,19 @@ export async function start(options={},onStop=()=>{}){
     if(route==='/claim'){
       if(pending && Date.now()>=pending.until) pending=null
       if(!pending || req.headers['x-ticket']!==pending.id) return send(410)
-      const link=pending.link
+      const target=pending.target
       pending=null
-      return send(200,link)
+      if(target.protocol==='https:') return send(200,target.href)
+      proxy=createLoginProxy(target,url,res)
+      return send(200,proxy.href)
     }
     if(busy) return send(409,'正在处理，请稍后重试')
     busy=true
     try{
       if(route==='/stop' || route==='/close'){
         if(tab) await call('/tabs/'+encodeURIComponent(tab)+'?userId='+encodeURIComponent(userId))
-        pending=tab=null
+        proxy?.close()
+        proxy=pending=tab=null
         if(route==='/close') return send(200,'已关闭标签页，可以再次打开')
         try{onStop()}catch{
           return send(500,'无法写入停服标记，请检查宿主临时目录权限。服务仍在运行。')
@@ -134,13 +144,19 @@ export async function start(options={},onStop=()=>{}){
       try{if(link) target=new URL(link)}catch{return send(400,'链接格式错误')}
       if(target && !allowedLoginTarget(target,link))
         return send(400,'请使用 HTTPS，或使用主机为 127.0.0.1 或 localhost 的 HTTP 链接。链接不能含用户名或密码。')
-      if(target) pending={id:randomUUID(),link:target.href,until:Date.now()+120000}
+      if(target?.protocol==='http:'){
+        const dest=Number(target.port||80)
+        if(!dest || dest===port || (api.hostname==='127.0.0.1' && dest===Number(api.port||80)))
+          return send(400,'不能反代插件自身、Camofox API 或端口 0')
+      }
+      if(target) pending={id:randomUUID(),target,until:Date.now()+120000}
       const id=await call('/tabs',{userId,sessionKey,url:url+(target?'#'+pending.id:'')})
       if(typeof id!=='string'|| !/^[\w-]+$/.test(id)) throw Error('tabId')
       tab=id
       send(200,'已创建标签页，请通过 VNC 在远端 Camofox 中继续登录')
     }catch{
-      pending=null
+      proxy?.close()
+      proxy=pending=null
       send(502,'请检查 Camofox API 和隧道。请求超时后请核对远端标签页。')
     }finally{busy=false}
   })

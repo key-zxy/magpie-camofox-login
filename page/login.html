@@ -8,7 +8,7 @@ a{display:block;padding:12px;text-align:center;border-radius:9px;overflow-wrap:a
 </style><main><small>MAGPIE / CAMOFOX</small><h1>远端登录</h1>
 <p id="status" role="status"></p>
 <section><label>授权链接（选填）<input type="url" placeholder="HTTPS 或本机 HTTP 登录地址" autocomplete="off"></label>
-<p>HTTP 仅支持 127.0.0.1 和 localhost。请同时转发插件和登录页的端口。留空时仅打开此页。授权完成后回到这里关闭。</p>
+<p>HTTP 仅支持 127.0.0.1 和 localhost。插件会转发本地登录页，无需单独映射登录端口。请仅使用可信渠道链接。留空时仅打开此页。</p>
 <button id="open">打开远端 Camofox 标签页</button></section>
 <a hidden rel="noreferrer"></a><button id="close">仅关闭标签页</button>
 <button id="stop">关闭并停服务（需重新启用插件）</button></main><!--APP--></html>

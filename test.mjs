@@ -76,7 +76,18 @@ for(const host of ['127.0.0.1','localhost']){
    assert.ok(f.opened.url.startsWith(origin+'/#'))
    assert.ok(!f.opened.url.includes('state'))
    const headers={origin,'x-ticket':new URL(f.opened.url).hash.slice(1)}
-   assert.equal(await (await post('/claim',headers)).text(),link)
+   const claim=await post('/claim',headers)
+   assert.equal(await claim.text(),origin+'/p/51632/login?state=a%2Bb&return=%2Fhub#step')
+   const cookie=claim.headers.get('set-cookie').split(';')[0]
+   const proxy=origin+'/p/51632/login'
+   assert.equal((await fetch(proxy)).status,403)
+   assert.equal((await fetch(origin+'/p/51633/login',{headers:{cookie}})).status,403)
+   for(const source of [null,'null','http://evil.example']){
+     const headers=source?{cookie,origin:source}:{cookie}
+     assert.equal((await fetch(proxy,{method:'POST',headers})).status,403)
+   }
+   assert.equal((await post('/close')).status,200)
+   assert.equal((await fetch(proxy,{headers:{cookie}})).status,403)
    assert.equal((await post('/claim',headers)).status,410)
  })
 }

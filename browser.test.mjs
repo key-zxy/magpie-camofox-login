@@ -16,6 +16,22 @@ async function listen(t,fn){
 
 for(const engine of [chromium,webkit]) test(engine.name()+' sandbox, Web proxy, top-level and hostile frame',async t=>{
   const calls=[]
+  const logins=[]
+  const channel=await listen(t,async(req,res)=>{
+    res.setHeader('Content-Type','text/html; charset=utf-8')
+    if(req.url==='/login?state=example'){
+      res.setHeader('Set-Cookie','state=example; HttpOnly; Path=/')
+      return res.end('<form method="post" action="/confirm"><button>Authorize</button></form>')
+    }
+    if(req.url==='/confirm' && req.method==='POST'){
+      logins.push({origin:req.headers.origin,cookie:req.headers.cookie,token:req.headers['x-magpie-camofox-token']})
+      res.writeHead(303,{location:'/done'})
+      return res.end()
+    }
+    if(req.url==='/done') return res.end('<h1>Complete</h1>')
+    res.writeHead(404);res.end()
+  })
+  const loginPort=new URL(channel).port
   const api=await listen(t,async(req,res)=>{
     let data=''
     for await(const c of req) data+=c
@@ -58,7 +74,7 @@ for(const engine of [chromium,webkit]) test(engine.name()+' sandbox, Web proxy, 
   for(const mode of ['direct','desktop','web']){
     await page.goto(mode==='direct'?local:host+'/'+mode)
     const ui=mode==='direct'?page:page.frameLocator('iframe')
-    await ui.locator('input').fill('http://localhost:51632/login?state=example')
+    await ui.locator('input').fill('http://localhost:'+loginPort+'/login?state=example')
     await ui.locator('#open').click()
     await ui.locator('#status').filter({hasText:'已创建标签页'}).waitFor()
     assert.deepEqual(posts.at(-1),[mode==='direct'?local:'null',200])
@@ -66,10 +82,14 @@ for(const engine of [chromium,webkit]) test(engine.name()+' sandbox, Web proxy, 
     const url=calls.at(-1)[2].url
     assert.ok(url.startsWith(local+'/#'))
     const tab=await browser.newPage()
-    await tab.goto(url)
-    const link=tab.locator('a')
-    await link.waitFor({timeout:5000})
-    assert.equal(await link.getAttribute('href'),'http://localhost:51632/login?state=example')
+    await tab.goto(url,{waitUntil:'commit'})
+    tab.setDefaultTimeout(5000)
+    await tab.locator('form').waitFor()
+    assert.equal(tab.url(),local+'/p/'+loginPort+'/login?state=example')
+    await tab.locator('button').click()
+    await tab.locator('h1').waitFor()
+    assert.equal(tab.url(),local+'/p/'+loginPort+'/done')
+    assert.deepEqual(logins.at(-1),{origin:channel,cookie:'state=example',token:undefined})
     await tab.close()
     await ui.locator('#close').click()
     await ui.locator('#status').filter({hasText:'已关闭标签页'}).waitFor()
