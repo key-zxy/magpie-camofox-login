@@ -1,6 +1,8 @@
 import {createServer} from 'node:http'
 import {randomUUID} from 'node:crypto'
-import {readFileSync} from 'node:fs'
+import {readFileSync,writeFileSync,renameSync,mkdirSync,lstatSync,unlinkSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
 
 const page = readFileSync(new URL('./page/login.html',import.meta.url),'utf8')
@@ -29,10 +31,15 @@ export function isTrustedLoopbackRequest(req,port,token){
     (!req.headers['sec-fetch-site'] || req.headers['sec-fetch-site']==='same-origin')
 }
 
-export async function start(options={}){
+function apiEndpoint(options){
   const api=new URL(options.api || 'http://127.0.0.1:9377')
   if(api.protocol!=='https:' && !(api.protocol==='http:' && api.hostname==='127.0.0.1'))
     throw Error('Use HTTPS or a loopback API tunnel')
+  return api
+}
+
+export async function start(options={},onStop=()=>{}){
+  const api=apiEndpoint(options)
   const userId=options.userId || 'magpie'
   const sessionKey=randomUUID()
   const token=randomUUID()
@@ -105,6 +112,9 @@ export async function start(options={}){
         if(tab) await call('/tabs/'+encodeURIComponent(tab)+'?userId='+encodeURIComponent(userId))
         pending=tab=null
         if(route==='/close') return send(200,'已关闭标签页，可以再次打开')
+        try{onStop()}catch{
+          return send(500,'无法写入停服标记，请检查宿主临时目录权限。服务仍在运行。')
+        }
         stopping=true
         res.setHeader('Connection','close')
         send(200,'已停止本地服务。再次使用请在 Magpie 中禁用并重新启用插件。')
@@ -146,57 +156,66 @@ export async function start(options={}){
   return server
 }
 
-async function isPeer(port){
-  try{
-    const r=await fetch('http://127.0.0.1:'+port+'/health',{
-      method:'HEAD',redirect:'error',signal:AbortSignal.timeout(250),
-      headers:{connection:'close'}
-    })
-    return r.status===204 && r.headers.get(healthHeader)===id+'/1:'+port
-  }catch{return false}
-}
-
-async function bindOrShare(options,port){
-  // A host being disabled may still own the socket. Give it time to exit.
-  // Never close a peer, forward secrets to it or silently choose another port.
-  const waits=[50,100,200,350]
-  for(let attempt=0;;attempt++){
-    try{return await start(options)}
-    catch(err){
-      if(err.code!=='EADDRINUSE' || !port) throw err
-      if(await isPeer(port)){
-        await delay(75)
-        if(await isPeer(port)) return null
-      }
-      if(attempt===waits.length)
-        throw new Error('127.0.0.1:'+port+' 已被占用，无法确认是兼容的 Camofox Login 服务',{cause:err})
-      await delay(waits[attempt])
+// Each enable remembers the most recent explicit stop. A crash does not
+// change this value. Replacing the file cancels all older standby processes.
+function stopMarker(port){
+  const uid=process.getuid?.()
+  const dir=join(tmpdir(),id+'-'+(uid??'user'))
+  mkdirSync(dir,{recursive:true,mode:0o700})
+  const info=lstatSync(dir)
+  if(!info.isDirectory() || (uid!==undefined && (info.uid!==uid || (info.mode&0o077))))
+    throw Error('Unsafe Camofox Login state directory')
+  const file=join(dir,port+'.stop')
+  function read(){
+    try{return readFileSync(file,'utf8')}
+    catch(e){if(e.code==='ENOENT') return ''; throw e}
+  }
+  const initial=read()
+  return {
+    current:()=>read()===initial,
+    stop(){
+      const next=file+'.'+randomUUID()
+      writeFileSync(next,randomUUID(),{flag:'wx',mode:0o600})
+      try{renameSync(next,file)}catch(e){unlinkSync(next);throw e}
     }
   }
 }
 
-const slot=Symbol.for('key-zxy.magpie-camofox-login.listeners')
+const slot=Symbol.for('key-zxy.magpie-camofox-login.supervisors')
 const listeners=globalThis[slot]??=new Map()
+
+async function supervise(port,options,record){
+  const active=()=>listeners.get(port)===record && record.marker.current()
+  let wait=80
+  while(active()){
+    try{
+      const server=await start(options,record.marker.stop)
+      // The previous owner may have stopped while listen() was in flight.
+      try{if(!active()){server.close();return}}
+      catch(e){server.close();throw e}
+      await new Promise(resolve=>server.once('close',resolve))
+      wait=80
+    }catch(e){
+      if(e.code!=='EADDRINUSE') throw e
+    }
+    if(!active()) return
+    await delay(wait+Math.floor(Math.random()*60),undefined,{ref:false})
+    wait=Math.min(1000,wait*2)
+  }
+}
+
 export default {
   id,
-  server:async function enable(input,options={}){
+  async server(input,options={}){
     const port=Number(options.port??38476)
-    // Publish the in-flight promise before yielding, even on the first call.
-    let task=listeners.get(port)
-    if(!task){
-      const forget=()=>{if(listeners.get(port)===task) listeners.delete(port)}
-      task=bindOrShare(options,port).then(server=>{
-        if(server?.listening) server.once('close',forget)
-        else forget() // A peer may stop. Probe again on the next enable.
-        return server
-      },err=>{forget();throw err})
-      listeners.set(port,task)
-    }
-    const owned=await task
-    if(owned && !owned.listening && listeners.get(port)===task){
-      listeners.delete(port)
-      return enable(input,options)
-    }
+    if(!Number.isInteger(port)||port<1||port>65535) throw Error('Invalid Camofox Login port')
+    apiEndpoint(options)
+    if(listeners.get(port)?.marker.current()) return {}
+    const record={marker:stopMarker(port)}
+    listeners.set(port,record)
+    supervise(port,{...options,port},record)
+      .catch(e=>console.error('['+id+'] listener failed on '+port,e.code||e.message))
+      .finally(()=>{if(listeners.get(port)===record) listeners.delete(port)})
     return {}
   }
 }

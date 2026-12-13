@@ -5,6 +5,7 @@ import plugin,{start} from './index.mjs'
 import {once} from 'node:events'
 import {spawn} from 'node:child_process'
 import {fileURLToPath} from 'node:url'
+import {setTimeout as sleep} from 'node:timers/promises'
 async function fixture(t){
  let opened,deleted
  const mock=createServer(async(req,res)=>{
@@ -107,6 +108,13 @@ async function pageToken(port){
  assert.equal(r.status,200)
  return (await r.text()).match(/data-token="([^"]+)"/)[1]
 }
+async function waitReady(port){
+ const end=Date.now()+4000
+ do{
+   try{return await pageToken(port)}catch{await sleep(40)}
+ }while(Date.now()<end)
+ throw Error('No listener on '+port)
+}
 async function stop(port,token){
  const origin='http://127.0.0.1:'+port
  const r=await fetch(origin+'/stop',{method:'POST',headers:{origin,'x-magpie-camofox-token':token}})
@@ -120,51 +128,67 @@ test('concurrent enable shares the listener, explicit stop persists until next e
  await release(s)
  const enable=plugin.server
  await Promise.all(Array.from({length:24},()=>enable({},{port})))
- const first=await pageToken(port)
+ const first=await waitReady(port)
  const missing=await fetch('http://127.0.0.1:'+port+'/open',{method:'POST',headers:{origin:'http://127.0.0.1:'+port}})
  assert.equal(missing.status,403)
  assert.match(await missing.text(),/X-Magpie-Camofox-Token/)
  await stop(port,first)
  await assert.rejects(pageToken(port))
  await enable({},{port})
- const next=await pageToken(port)
+ const next=await waitReady(port)
  assert.notEqual(first,next)
  await stop(port,next)
 })
 
-test('an unrelated 204 responder is rejected, then a new enable can retry',async()=>{
+test('enable returns immediately and waits out a long conflict without touching the owner',async()=>{
  const s=await reserve()
  const port=s.address().port
- try{await assert.rejects(plugin.server({},{port}),/已被占用/)}
+ const begin=Date.now()
+ try{
+   await plugin.server({},{port})
+   assert.ok(Date.now()-begin<500)
+   await sleep(2200)
+   assert.ok(s.listening)
+ }
  finally{await release(s)}
- await plugin.server({},{port})
- await stop(port,await pageToken(port))
+ await stop(port,await waitReady(port))
 })
 
 test('a transient port conflict clears without another enable',async()=>{
  const s=await reserve()
  const port=s.address().port
- const timer=setTimeout(()=>s.close(),95)
- try{await plugin.server({},{port})}
- finally{clearTimeout(timer);await release(s)}
- await stop(port,await pageToken(port))
+ await plugin.server({},{port})
+ await sleep(95)
+ await release(s)
+ await stop(port,await waitReady(port))
 })
 
-test('second host recognizes a live peer and can take over after it exits',{timeout:12000},async t=>{
- const child=spawn(process.execPath,['--input-type=module','-e',
-   "import {start} from './index.mjs'; const s=await start({port:0}); s.ref(); console.log(s.address().port)"],
-   {cwd:fileURLToPath(new URL('.',import.meta.url)),windowsHide:true,stdio:['ignore','pipe','inherit']})
- t.after(()=>{if(child.exitCode===null && !child.killed) child.kill()})
- const [data]=await once(child.stdout,'data',{signal:AbortSignal.timeout(6000)})
- const port=Number(data.toString().trim())
- const before=await pageToken(port)
- await plugin.server({},{port})
+test('three hosts: take over after 15s without another enable, respect explicit stop',{timeout:35000},async t=>{
+ const s=await reserve()
+ const port=s.address().port
+ await release(s)
+ async function host(){
+   const child=spawn(process.execPath,['--input-type=module','-e',
+     "import plugin from './index.mjs';setInterval(()=>{},60000);await plugin.server({},{port:"+port+"});console.log('ready')"],
+     {cwd:fileURLToPath(new URL('.',import.meta.url)),windowsHide:true,stdio:['ignore','pipe','inherit']})
+   t.after(()=>{if(child.exitCode===null && !child.killed) child.kill()})
+   await once(child.stdout,'data',{signal:AbortSignal.timeout(6000)})
+   return child
+ }
+ const child=await host()
+ const before=await waitReady(port)
+ const others=await Promise.all([host(),host()])
+ await sleep(15000)
  assert.equal(await pageToken(port),before)
  const exited=once(child,'exit')
  child.kill()
  await exited
- await plugin.server({},{port})
- const after=await pageToken(port)
+ const after=await waitReady(port)
  assert.notEqual(before,after)
  await stop(port,after)
+ await sleep(2500)
+ assert.ok(others.every(c=>c.exitCode===null))
+ await assert.rejects(pageToken(port))
+ await plugin.server({},{port})
+ await stop(port,await waitReady(port))
 })
