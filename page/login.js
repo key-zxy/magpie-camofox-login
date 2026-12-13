@@ -1,12 +1,26 @@
+// Only the browser knows the public origin and path prefix of magpie.service.
+const base=new URL(location.href)
+base.hash=''
+if(!base.pathname.endsWith('/')) base.pathname+='/'
+const policy=document.createElement('meta')
+policy.httpEquiv='Content-Security-Policy'
+policy.content="connect-src "+base.origin
+document.head.append(policy)
+const token=document.currentScript.dataset.token
+function post(path,body='',headers={}){
+  const target=new URL(base)
+  target.pathname+=path
+  return fetch(target,{method:'POST',body,redirect:'error',headers:{...headers,'x-magpie-camofox-token':token}})
+}
 const $=s=>document.querySelector(s)
 const statusLine=$('#status')
 const buttons=document.querySelectorAll('button')
-statusLine.textContent='转发地址 '+location.origin
+statusLine.textContent='打开后，请通过 VNC 在远端 Camofox 中登录。'
 async function action(path){
   buttons.forEach(b=>b.disabled=true)
   statusLine.textContent='正在处理…'
   try{
-    const r=await fetch('/'+path,{method:'POST',body:path==='open'?$('input').value.trim():''})
+    const r=await post(path,path==='open'?$('input').value.trim():'')
     statusLine.textContent=await r.text() || '请求失败 '+r.status
     if(r.ok && path==='stop') return
     if(r.ok) $('input').value=''
@@ -14,12 +28,13 @@ async function action(path){
   buttons.forEach(b=>b.disabled=false)
 }
 $('#open').onclick=()=>action('open')
+$('#close').onclick=()=>action('close')
 $('#stop').onclick=()=>action('stop')
 if(location.hash){
   $('section').hidden=true
   const ticket=location.hash.slice(1)
-  history.replaceState(null,'','/')
-  fetch('/claim',{method:'POST',headers:{'X-Ticket':ticket}}).then(async r=>{
+  try{history.replaceState(null,'',base.href)}catch{}
+  post('claim','',{'X-Ticket':ticket}).then(async r=>{
     if(!r.ok) throw Error()
     const a=$('a')
     a.href=await r.text()

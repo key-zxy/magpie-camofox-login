@@ -6,9 +6,14 @@
 
 在 Magpie 所在机器执行 `magpie plugin add magpie-page-camofox-login`。本地安装包可尝试 `magpie plugin add <tgz 的绝对路径>`（若客户端只支持目录，解压后选择 package 目录）。从侧栏进入「远端登录」。插件在 server 钩子启动回环服务，不启动浏览器进程。
 
-1. 在可信的独占远端建立同端口回环转发。假设 Camofox 在远端 9377，示例为 `ssh -N -o ExitOnForwardFailure=yes -R 127.0.0.1:38476:127.0.0.1:38476 -L 127.0.0.1:9377:127.0.0.1:9377 user@host`。已有转发链可直接复用。远端浏览器须与转发端共享网络命名空间，且允许访问该回环地址。若供应商用本地 OAuth 回调，需另行转发回调端口。
-2. 在本地页面粘贴原登录流程生成的授权链接，点击打开，在远端确认域名后继续。留空只打开登录页。创建成功只代表 API 返回 tabId。票据两分钟内可领取一次。请仅使用可信 Camofox 实例，它可以看到登录内容。
-3. 回到本地页面点击「关闭并停服务」。仅删除本插件创建的标签页并停止插件 HTTP 服务，保留外部 SSH 与 Camofox 进程。删除报错可重试。再次使用请禁用再启用插件以重跑 server。异常退出后请手动检查遗留标签页。
+### Windows 访问 Docker 中的 Magpie Web
+
+1. 页面优先使用 Magpie 网页桥接提供的 `magpie.service`。本机桌面模式才回退到回环服务。远程访问请使用提供该转发的 Magpie 版本，勿把 38476 直接暴露到公网。
+2. 在插件选项中填写从 Magpie 容器可访问的 Camofox API 地址。可复用现有隧道或 HTTPS 服务，插件不会读取自动续期程序的配置。还需要让 Camofox 虚拟机的 `127.0.0.1:38476` 转发到 Magpie 容器的同一端口，供远端浏览器领取登录链接。两个方向需要分别可达。
+3. 在插件中粘贴授权链接并打开标签页。通过 VNC 连接 Camofox，核对目标地址，点「继续登录」并手动完成授权。留空只打开登录页。一次性票据两分钟内有效。仅使用可信实例，远端浏览器可以看到登录内容并保留会话。插件不操作 VNC，不接管自动续期。
+4. 回到插件点「仅关闭标签页」可继续使用服务。「关闭并停服务」还会停止插件 HTTP 服务，需重新启用插件恢复。两者都保留外部隧道和 Camofox 进程。API 超时或未返回有效 tabId 时，请通过 VNC 检查并关闭残留标签。
+
+如尚无转发，可从 Magpie 所在网络命名空间执行 `ssh -N -o ExitOnForwardFailure=yes -R 127.0.0.1:38476:127.0.0.1:38476 -L 127.0.0.1:9377:127.0.0.1:9377 user@host`。示例假设远端浏览器与 SSH 服务共享网络命名空间，API 监听 9377。若供应商使用本地 OAuth 回调，需另行转发回调端口。
 
 ## 本地登录页
 
@@ -19,7 +24,8 @@
 插件选项 port 默认 38476，api 默认 http://127.0.0.1:9377，可改 HTTPS 服务根地址，userId 默认 magpie。可通过 Magpie 进程环境 MAGPIE_CAMOFOX_KEY 提供 Bearer 密钥。
 
 - GET /mount 返回 url、port、open。外部脚本可读取 url 并自行 POST /tabs，此时由脚本负责删标签。
-- POST /open 接收纯文本 HTTPS 链接、主机严格为 `127.0.0.1` 或 `localhost` 的 HTTP 链接，或空正文。链接不能带用户名或密码。POST /stop 关闭并停服。所有 POST 须带与本地服务严格匹配的 Origin，如 http://127.0.0.1:38476。Host 也须匹配，禁止改写 Origin 绕过校验。
+- POST /open 接收纯文本 HTTPS 链接、主机严格为 `127.0.0.1` 或 `localhost` 的 HTTP 链接，或空正文。链接不能带用户名或密码。POST /close 仅关闭标签页，POST /stop 关闭并停服。
+- 从 0.1.3 开始，所有 POST 都须携带 `X-Magpie-Camofox-Token`，值来自 GET / 返回的 HTML 中的 `data-token`，每次启动更新。HTML 不开放跨域读取。本地脚本还须发送严格匹配的 Origin，如 http://127.0.0.1:38476。Magpie 沙箱的字面量 `Origin: null` 仅在令牌正确时通过。缺少 Origin、其他来源或错误 Host 均被拒绝。旧版直接调用 POST 的脚本需同步更新。
 - 同机进程可以自行设置请求头，因此只在可信环境运行，勿向公网或共享主机暴露转发端口。
 
-Node 20+ 运行 npm test，使用本地模拟 API。
+Node 20+ 运行 `npm test`。浏览器测试运行 `npm ci`、`npx playwright install chromium webkit`、`npm run test:browser`，使用模拟 API 和转发服务。
