@@ -1,6 +1,6 @@
 {
   "name":"magpie-page-camofox-login",
-  "version":"0.1.0",
+  "version":"0.1.1",
   "description":"Magpie 远端登录页，通过同端口转发在 Camofox 打开授权链接",
   "type":"module",
   "main":"./index.mjs",
@@ -9,7 +9,7 @@
   "files":["index.mjs","page"],
   "scripts":{"test":"node --test test.mjs"},
   "magpie":{
-    "page":{"title":"Camofox Login","titles":{"zh":"远端登录"},"file":"page/index.html","icon":"page/icon.svg","service":{"port":3496,"option":"port"}},
-    "options":{"port":3496,"api":"http://127.0.0.1:9377","userId":"magpie"}
+    "page":{"title":"Camofox Login","titles":{"zh":"远端登录"},"file":"page/index.html","icon":"page/icon.svg","service":{"port":38476,"option":"port"}},
+    "options":{"port":38476,"api":"http://127.0.0.1:9377","userId":"magpie"}
   }
 }
