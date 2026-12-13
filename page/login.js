@@ -23,8 +23,8 @@ if(location.hash){
     if(!r.ok) throw Error()
     const a=$('a')
     a.href=await r.text()
-    a.textContent='继续登录 · '+a.host
+    a.textContent='继续登录 · '+a.origin
     a.hidden=false
-    statusLine.textContent='请核对授权域名后继续'
+    statusLine.textContent=a.protocol==='http:'?'请确认登录端口已转发，并核对下方地址':'请核对授权域名后继续'
   }).catch(()=>statusLine.textContent='票据已使用或已过期，请重新打开')
 }

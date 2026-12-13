@@ -5,6 +5,15 @@ import {readFileSync} from 'node:fs'
 const page = readFileSync(new URL('./page/login.html',import.meta.url))
 const js = readFileSync(new URL('./page/login.js',import.meta.url))
 
+function allowedLoginTarget(target, raw){
+  if(target.username || target.password) return false
+  if(target.protocol==='https:') return true
+  // Check the literal authority too. URL normalizes 127.1 and numeric IPs.
+  return target.protocol==='http:' &&
+    (target.hostname==='127.0.0.1' || target.hostname==='localhost') &&
+    /^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?(?:[/?#]|$)/i.test(raw.trim())
+}
+
 export function isTrustedLoopbackRequest(req,port){
   const host='127.0.0.1:'+port
   return req.socket.remoteAddress==='127.0.0.1' && req.headers.host===host &&
@@ -46,7 +55,8 @@ export async function start(options={}){
     }
     if(req.method!=='POST') return send(405)
     if(req.url==='/claim'){
-      if(!pending || Date.now()>pending.until || req.headers['x-ticket']!==pending.id) return send(410)
+      if(pending && Date.now()>=pending.until) pending=null
+      if(!pending || req.headers['x-ticket']!==pending.id) return send(410)
       const link=pending.link
       pending=null
       return send(200,link)
@@ -71,7 +81,8 @@ export async function start(options={}){
       }
       let target
       try{if(link) target=new URL(link)}catch{return send(400,'链接格式错误')}
-      if(target && (target.protocol!=='https:' || target.username || target.password)) return send(400,'仅允许 HTTPS 登录链接')
+      if(target && !allowedLoginTarget(target,link))
+        return send(400,'请使用 HTTPS，或使用主机为 127.0.0.1 或 localhost 的 HTTP 链接。链接不能含用户名或密码。')
       if(target) pending={id:randomUUID(),link:target.href,until:Date.now()+120000}
       const id=await call('/tabs',{userId,sessionKey,url:url+(target?'#'+pending.id:'')})
       if(typeof id!=='string'|| !/^[\w-]+$/.test(id)) throw Error('tabId')
