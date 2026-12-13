@@ -19,6 +19,37 @@
 
 例如，渠道给出 `http://127.0.0.1:51632/login?state=...` 时，保留原链接，在现有 SSH 命令中另加 `-R 127.0.0.1:51632:127.0.0.1:51632`。端口按渠道实际地址替换。远端的回环地址指向远端机器，单独转发插件的 38476 端口无法访问本机的 51632。使用 localhost 时也要确保远端浏览器能连接相应转发端口。请核对协议、主机和端口后再点击「继续登录」。
 
+## 启停和端口冲突
+
+日常登录结束请用 **仅关闭标签页**（`POST /close`），下次直接打开即可。`POST /stop` 会主动停服，此后需在 Magpie 中关闭再启用插件。停服不会触发自动重启。
+
+从 0.1.4 起，同一进程内并发启用只启动一次。两个宿主抢占同一个端口时，后启动者向回环地址发送两次 `HEAD /health`，检查 204 响应及插件协议、端口标识。探测不携带令牌，不能作为身份认证。同一端口以先启动者的配置为准。若旧进程正在退出，会短暂退避并重试绑定，最多重试四次。持续被未知服务占用时明确报错，不终止其他进程，不更换端口。0.1.3 没有该探测接口，升级时请先停掉旧实例。
+
+## 脚本调用
+
+在 Magpie 所在的可信容器内运行以下 Node.js 示例。每次调用先获取当前令牌，无需手工复制，也不要写入日志。网页按钮会自动带上令牌。
+
+```js
+async function loginAction(action, link = '') {
+  const origin = 'http://127.0.0.1:38476'
+  if (!['open', 'close', 'stop'].includes(action)) throw Error('未知操作')
+  const page = await fetch(origin + '/', {redirect: 'error'})
+  const token = (await page.text()).match(/data-token="([^"]+)"/)?.[1]
+  if (!page.ok || !token) throw Error('未获取到页面令牌，请检查插件是否启用')
+  const response = await fetch(origin + '/' + action, {
+    method: 'POST', redirect: 'error',
+    headers: {Origin: origin, 'X-Magpie-Camofox-Token': token},
+    body: link
+  })
+  const message = await response.text()
+  if (!response.ok) throw Error(response.status + ' ' + message)
+  return message
+}
+
+// 打开后用 VNC 登录。完成后单独调用 await loginAction('close')。
+console.log(await loginAction('open', 'http://127.0.0.1:51632/login'))
+```
+
 ## 接口
 
 插件选项 port 默认 38476，api 默认 http://127.0.0.1:9377，可改 HTTPS 服务根地址，userId 默认 magpie。可通过 Magpie 进程环境 MAGPIE_CAMOFOX_KEY 提供 Bearer 密钥。

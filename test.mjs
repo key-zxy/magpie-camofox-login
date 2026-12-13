@@ -1,7 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
-import {start} from './index.mjs'
+import plugin,{start} from './index.mjs'
+import {once} from 'node:events'
+import {spawn} from 'node:child_process'
+import {fileURLToPath} from 'node:url'
 async function fixture(t){
  let opened,deleted
  const mock=createServer(async(req,res)=>{
@@ -89,4 +92,79 @@ test('unclaimed loopback ticket expires at two minutes',async t=>{
    const headers={origin,'x-ticket':new URL(f.opened.url).hash.slice(1)}
    assert.equal((await post('/claim',headers)).status,410)
  }finally{Date.now=now}
+})
+
+async function reserve(){
+ const s=createServer((req,res)=>{res.writeHead(204);res.end()})
+ await new Promise(r=>s.listen(0,'127.0.0.1',r))
+ return s
+}
+async function release(s){
+ if(s.listening) await new Promise(r=>s.close(r))
+}
+async function pageToken(port){
+ const r=await fetch('http://127.0.0.1:'+port+'/')
+ assert.equal(r.status,200)
+ return (await r.text()).match(/data-token="([^"]+)"/)[1]
+}
+async function stop(port,token){
+ const origin='http://127.0.0.1:'+port
+ const r=await fetch(origin+'/stop',{method:'POST',headers:{origin,'x-magpie-camofox-token':token}})
+ assert.equal(r.status,200)
+ await r.text()
+}
+
+test('concurrent enable shares the listener, explicit stop persists until next enable',async()=>{
+ const s=await reserve()
+ const port=s.address().port
+ await release(s)
+ const enable=plugin.server
+ await Promise.all(Array.from({length:24},()=>enable({},{port})))
+ const first=await pageToken(port)
+ const missing=await fetch('http://127.0.0.1:'+port+'/open',{method:'POST',headers:{origin:'http://127.0.0.1:'+port}})
+ assert.equal(missing.status,403)
+ assert.match(await missing.text(),/X-Magpie-Camofox-Token/)
+ await stop(port,first)
+ await assert.rejects(pageToken(port))
+ await enable({},{port})
+ const next=await pageToken(port)
+ assert.notEqual(first,next)
+ await stop(port,next)
+})
+
+test('an unrelated 204 responder is rejected, then a new enable can retry',async()=>{
+ const s=await reserve()
+ const port=s.address().port
+ try{await assert.rejects(plugin.server({},{port}),/已被占用/)}
+ finally{await release(s)}
+ await plugin.server({},{port})
+ await stop(port,await pageToken(port))
+})
+
+test('a transient port conflict clears without another enable',async()=>{
+ const s=await reserve()
+ const port=s.address().port
+ const timer=setTimeout(()=>s.close(),95)
+ try{await plugin.server({},{port})}
+ finally{clearTimeout(timer);await release(s)}
+ await stop(port,await pageToken(port))
+})
+
+test('second host recognizes a live peer and can take over after it exits',{timeout:12000},async t=>{
+ const child=spawn(process.execPath,['--input-type=module','-e',
+   "import {start} from './index.mjs'; const s=await start({port:0}); s.ref(); console.log(s.address().port)"],
+   {cwd:fileURLToPath(new URL('.',import.meta.url)),windowsHide:true,stdio:['ignore','pipe','inherit']})
+ t.after(()=>{if(child.exitCode===null && !child.killed) child.kill()})
+ const [data]=await once(child.stdout,'data',{signal:AbortSignal.timeout(6000)})
+ const port=Number(data.toString().trim())
+ const before=await pageToken(port)
+ await plugin.server({},{port})
+ assert.equal(await pageToken(port),before)
+ const exited=once(child,'exit')
+ child.kill()
+ await exited
+ await plugin.server({},{port})
+ const after=await pageToken(port)
+ assert.notEqual(before,after)
+ await stop(port,after)
 })

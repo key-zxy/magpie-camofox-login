@@ -1,10 +1,13 @@
 import {createServer} from 'node:http'
 import {randomUUID} from 'node:crypto'
 import {readFileSync} from 'node:fs'
+import {setTimeout as delay} from 'node:timers/promises'
 
 const page = readFileSync(new URL('./page/login.html',import.meta.url),'utf8')
 const js = readFileSync(new URL('./page/login.js',import.meta.url),'utf8')
 const tokenHeader='x-magpie-camofox-token'
+const id='magpie-camofox-login'
+const healthHeader='x-magpie-page-service'
 const routes=new Set(['/open','/claim','/close','/stop'])
 
 function allowedLoginTarget(target, raw){
@@ -33,7 +36,7 @@ export async function start(options={}){
   const userId=options.userId || 'magpie'
   const sessionKey=randomUUID()
   const token=randomUUID()
-  let tab, pending, busy=false
+  let tab, pending, busy=false, stopping=false
   async function call(path,body){
     const key=process.env.MAGPIE_CAMOFOX_KEY
     const r=await fetch(new URL(path,api),{
@@ -57,7 +60,16 @@ export async function start(options={}){
         'Content-Security-Policy':`default-src 'none'; script-src 'self' http://127.0.0.1:${port} 'nonce-${nonce}'; style-src 'unsafe-inline'; connect-src 'self' http://127.0.0.1:${port} http: https:; base-uri 'none'; form-action 'none'`})
       res.end(data)
     }
-    if(!isTrustedLoopbackRequest(req,port,token)) return send(403)
+    if(stopping){
+      res.setHeader('Connection','close')
+      return send(503,'服务已停止，请重新启用插件')
+    }
+    if(!isTrustedLoopbackRequest(req,port,token))
+      return send(403,'请求被拒绝，请检查 Host、Origin 和 X-Magpie-Camofox-Token。服务重启后请刷新页面获取新令牌。')
+    if(req.method==='HEAD' && route==='/health'){
+      res.setHeader(healthHeader,id+'/1:'+port)
+      return send(204)
+    }
     if(req.method==='GET'){
       // Never enable CORS on the HTML containing the per-start secret.
       if(route==='/') return send(200,page.replace('<!--APP-->',()=>`<script nonce="${nonce}" data-token="${token}">${js}</script>`),'text/html')
@@ -93,8 +105,11 @@ export async function start(options={}){
         if(tab) await call('/tabs/'+encodeURIComponent(tab)+'?userId='+encodeURIComponent(userId))
         pending=tab=null
         if(route==='/close') return send(200,'已关闭标签页，可以再次打开')
-        send(200,'已停止本地服务')
+        stopping=true
+        res.setHeader('Connection','close')
+        send(200,'已停止本地服务。再次使用请在 Magpie 中禁用并重新启用插件。')
         server.close()
+        server.closeIdleConnections?.()
         return
       }
       if(route!=='/open') return send(404)
@@ -120,19 +135,67 @@ export async function start(options={}){
     }finally{busy=false}
   })
   server.requestTimeout=30000
-  await new Promise((resolve,reject)=>server.once('error',reject).listen(Number(options.port??38476),'127.0.0.1',resolve))
+  await new Promise((resolve,reject)=>{
+    server.once('error',reject)
+    server.listen(Number(options.port??38476),'127.0.0.1',()=>{
+      server.off('error',reject)
+      resolve()
+    })
+  })
   server.unref()
   return server
 }
 
-const slot=Symbol.for('key-zxy.magpie-camofox-login')
+async function isPeer(port){
+  try{
+    const r=await fetch('http://127.0.0.1:'+port+'/health',{
+      method:'HEAD',redirect:'error',signal:AbortSignal.timeout(250),
+      headers:{connection:'close'}
+    })
+    return r.status===204 && r.headers.get(healthHeader)===id+'/1:'+port
+  }catch{return false}
+}
+
+async function bindOrShare(options,port){
+  // A host being disabled may still own the socket. Give it time to exit.
+  // Never close a peer, forward secrets to it or silently choose another port.
+  const waits=[50,100,200,350]
+  for(let attempt=0;;attempt++){
+    try{return await start(options)}
+    catch(err){
+      if(err.code!=='EADDRINUSE' || !port) throw err
+      if(await isPeer(port)){
+        await delay(75)
+        if(await isPeer(port)) return null
+      }
+      if(attempt===waits.length)
+        throw new Error('127.0.0.1:'+port+' 已被占用，无法确认是兼容的 Camofox Login 服务',{cause:err})
+      await delay(waits[attempt])
+    }
+  }
+}
+
+const slot=Symbol.for('key-zxy.magpie-camofox-login.listeners')
+const listeners=globalThis[slot]??=new Map()
 export default {
-  id:'magpie-camofox-login',
-  async server(input,options){
-    const old=await globalThis[slot]
-    if(!old?.listening) {
-      globalThis[slot]=start(options)
-      try{await globalThis[slot]}catch(e){delete globalThis[slot];throw e}
+  id,
+  server:async function enable(input,options={}){
+    const port=Number(options.port??38476)
+    // Publish the in-flight promise before yielding, even on the first call.
+    let task=listeners.get(port)
+    if(!task){
+      const forget=()=>{if(listeners.get(port)===task) listeners.delete(port)}
+      task=bindOrShare(options,port).then(server=>{
+        if(server?.listening) server.once('close',forget)
+        else forget() // A peer may stop. Probe again on the next enable.
+        return server
+      },err=>{forget();throw err})
+      listeners.set(port,task)
+    }
+    const owned=await task
+    if(owned && !owned.listening && listeners.get(port)===task){
+      listeners.delete(port)
+      return enable(input,options)
     }
     return {}
   }
