@@ -1,14 +1,34 @@
-<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>远端登录</title><style>
-body{background:#f3f6f4;color:#16382f;font:16px/1.7 system-ui;margin:0}main{max-width:540px;margin:8vh auto;padding:32px}
-small{font-weight:bold;letter-spacing:.14em;color:#146557}h1{margin:10px 0}p{color:#50655e}
-input,button{box-sizing:border-box;width:100%;padding:13px;border:1px solid #b6c9c0;border-radius:9px;font:inherit;margin:6px 0 12px}
-button,a{cursor:pointer;background:#146557;color:white}button:last-of-type{background:transparent;color:#873629}
-a{display:block;padding:12px;text-align:center;border-radius:9px;overflow-wrap:anywhere}[hidden]{display:none}button:disabled{opacity:.6}
-</style><main><small>MAGPIE / CAMOFOX</small><h1>远端登录</h1>
-<p id="status" role="status"></p>
-<section><label>授权链接（选填）<input type="url" placeholder="HTTPS 或本机 HTTP 登录地址" autocomplete="off"></label>
-<p>HTTP 仅支持 127.0.0.1 和 localhost。插件会转发本地登录页，无需单独映射登录端口。请仅使用可信渠道链接。留空时仅打开此页。</p>
-<button id="open">打开远端 Camofox 标签页</button></section>
-<a hidden rel="noreferrer"></a><button id="close">仅关闭标签页</button>
-<button id="stop">关闭并停服务（需重新启用插件）</button></main><!--APP--></html>
+<!doctype html>
+<html lang="zh-CN" data-theme="auto">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>远端登录</title>
+<style>
+:root{color-scheme:light;--bg:#fafafa;--panel:#fff;--text:#242427;--muted:#626269;--edge:#dedee3;--hover:#f1f1f3;--selected:#f3f3f6;--accent:#252529;--on-accent:#fff;--focus:#6075bc;--dot:#22864c;--error:#a12b3b}
+:root[data-theme=dark]{color-scheme:dark;--bg:#1a1a1c;--panel:#202023;--text:#f0f0f2;--muted:#a9a9b1;--edge:#353539;--hover:#29292d;--selected:#2a2a30;--accent:#ececee;--on-accent:#19191b;--focus:#9baafa;--dot:#6cc79a;--error:#ff9aa2}
+@media(prefers-color-scheme:dark){:root[data-theme=auto]{color-scheme:dark;--bg:#1a1a1c;--panel:#202023;--text:#f0f0f2;--muted:#a9a9b1;--edge:#353539;--hover:#29292d;--selected:#2a2a30;--accent:#ececee;--on-accent:#19191b;--focus:#9baafa;--dot:#6cc79a;--error:#ff9aa2}}
+*,*::before,*::after{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif}main{max-width:920px;margin:0 auto;padding:30px 32px 48px}.page-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:24px}.eyebrow{margin:0 0 4px;color:var(--muted);font-size:12px}h1{font-size:25px;letter-spacing:-.035em;margin:0;line-height:1.35}h2{font-size:15px;margin:0}.lede,.hint,.state-detail{color:var(--muted);margin:6px 0 0}.badge{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--edge);border-radius:7px;padding:4px 9px;font-size:12px;color:var(--muted);white-space:nowrap}.badge::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--muted)}.badge[data-open=true]::before{background:var(--dot)}
+.panel{background:var(--panel);border:1px solid var(--edge);border-radius:10px;padding:17px 19px;margin-bottom:15px}
+.choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:11px 0 16px;border:0;padding:0}.choice{display:flex;align-items:center;gap:10px;padding:10px 12px;min-width:0;border:1px solid var(--edge);border-radius:8px;cursor:pointer}.choice:hover{background:var(--hover)}.choice:has(:checked){border-color:var(--focus);background:var(--selected)}.choice strong{display:block;font-size:13px}.choice small{display:block;color:var(--muted);font-size:12px}.choice input{margin-left:auto;accent-color:var(--focus)}.browser-icon{display:grid;place-items:center;width:26px;height:26px;flex:0 0 26px;color:var(--text);border:1px solid var(--edge);border-radius:6px;font-size:11px;font-weight:600}
+.setting{border-top:1px solid var(--edge);padding-top:13px;display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer}.setting strong{font-size:13px}.setting small{display:block;color:var(--muted);font-size:12px;margin-top:2px}.switch{appearance:none;flex:0 0 35px;width:35px;height:20px;margin:0;border:1px solid var(--edge);background:var(--hover);border-radius:20px;display:flex;align-items:center;padding:2px;cursor:pointer}.switch::before{content:"";width:14px;height:14px;background:var(--muted);border-radius:50%}.switch:checked{background:var(--accent);border-color:var(--accent)}.switch:checked::before{background:var(--on-accent);transform:translateX(15px)}.input-label{display:block;font-size:13px;font-weight:600;margin:11px 0 5px}.link{width:100%;height:37px;border:1px solid var(--edge);background:var(--bg);color:var(--text);border-radius:7px;padding:8px 10px;font:inherit}.link::placeholder{color:var(--muted)}.actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:13px}button,.resume{border:1px solid var(--edge);border-radius:7px;padding:7px 12px;min-height:34px;font:inherit;font-weight:600;background:var(--panel);color:var(--text);cursor:pointer;text-decoration:none}button:hover:not(:disabled),.resume:hover{background:var(--hover)}button.primary{border-color:var(--accent);background:var(--accent);color:var(--on-accent)}button.primary:hover:not(:disabled){filter:brightness(.88)}button:disabled,input:disabled{cursor:not-allowed;opacity:.48}:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.status{font-size:13px;margin:9px 0 0;color:var(--muted)}.status[data-error=true]{color:var(--error)}.state-detail,.hint{font-size:12px}.claim{max-width:520px;margin:48px auto}.claim p{margin:0 0 12px}.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+@media(max-width:540px){main{padding:20px 14px 32px}.panel{padding:14px}.choices{grid-template-columns:1fr}.choice{padding:8px 10px}.page-head{margin-bottom:17px}.setting{align-items:flex-start}}
+</style></head>
+<body><main>
+<div id="wrap">
+<header class="page-head"><div><p class="eyebrow">浏览器桥接</p><h1>远端登录</h1><p class="lede">在配置好的浏览器里完成 Magpie 的渠道授权。</p></div><span class="badge" id="badge">待打开</span></header>
+<section class="panel" id="settings" aria-labelledby="settings-title">
+<h2 id="settings-title">浏览器设置</h2>
+<fieldset class="choices"><legend class="sr">远端浏览器</legend>
+<label class="choice"><span class="browser-icon" aria-hidden="true">Fx</span><span><strong>Camofox</strong><small>使用已配置的 Camofox 服务</small></span><input type="radio" value="camofox" name="browser"></label>
+<label class="choice"><span class="browser-icon" aria-hidden="true">Cr</span><span><strong>Chrome</strong><small>使用独立的 Chrome 浏览器</small></span><input type="radio" value="chrome" name="browser"></label></fieldset>
+<label class="setting"><span><strong>接管 Magpie 浏览器入口</strong><small id="switch-help">仅作用于已配置 BROWSER 的 CLI；关闭不影响手动打开或续期。</small></span><input id="takeover" class="switch" type="checkbox" role="switch" aria-describedby="switch-help"></label>
+</section>
+<section class="panel" id="manual" aria-labelledby="manual-title">
+<h2 id="manual-title">手动登录</h2>
+<form id="login-form" novalidate><label class="input-label" for="input">授权链接（选填）</label><input id="input" class="link" type="url" placeholder="粘贴 HTTPS 或回环 HTTP 授权链接" autocomplete="off" spellcheck="false" aria-describedby="input-help">
+<p class="hint" id="input-help">仅使用可信链接。HTTP 只接受 127.0.0.1 或 localhost；留空打开浏览器桥接页。</p>
+<div class="actions"><button class="primary" type="button" id="open">打开登录页</button><button type="button" id="close">关闭标签页</button></div></form>
+<p id="active" class="state-detail" hidden></p><p id="status" class="status" role="status" aria-live="polite"></p>
+</section></div>
+<div id="handoff" class="panel claim" hidden><p id="handoff-status" role="status">正在进入登录页…</p><a class="resume" hidden rel="noreferrer"></a></div>
+</main><!--APP--></body></html>

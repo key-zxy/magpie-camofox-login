@@ -1,7 +1,7 @@
 {
-  "name": "magpie-page-camofox-login",
-  "version": "0.1.6",
-  "description": "Magpie 远端登录页，通过同端口转发在 Camofox 打开授权链接",
+  "name": "magpie-remote-browser-login",
+  "version": "0.2.3",
+  "description": "Remote browser sign-in for Magpie in Docker without a browser. Open provider login in Camofox or Chrome.",
   "type": "module",
   "main": "./index.mjs",
   "repository": "github:key-zxy/magpie-camofox-login",
@@ -13,15 +13,18 @@
   "files": [
     "index.mjs",
     "proxy.mjs",
-    "page"
+    "page",
+    "browser-adapters.mjs",
+    "renew-client.mjs",
+    "magpie-browser.mjs"
   ],
   "scripts": {
-    "test": "node --test test.mjs",
+    "test": "node --test test.mjs remote-browser.test.mjs",
     "test:browser": "node --test browser.test.mjs"
   },
   "magpie": {
     "page": {
-      "title": "Camofox Login",
+      "title": "Remote Browser Login",
       "titles": {
         "zh": "远端登录"
       },
@@ -35,10 +38,16 @@
     "options": {
       "port": 38476,
       "api": "http://127.0.0.1:9377",
-      "userId": "magpie"
+      "userId": "magpie",
+      "browser": "camofox",
+      "chromeApi": "http://127.0.0.1:9222",
+      "autoOpen": true
     }
   },
   "devDependencies": {
     "playwright": "^1.66.0"
+  },
+  "bin": {
+    "magpie-remote-browser": "magpie-browser.mjs"
   }
 }
