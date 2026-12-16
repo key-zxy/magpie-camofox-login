@@ -4,7 +4,7 @@
   "description": "Remote browser sign-in for Magpie in Docker without a browser. Open provider login in Camofox or Chrome.",
   "type": "module",
   "main": "./index.mjs",
-  "repository": "github:key-zxy/magpie-camofox-login",
+  "repository": "github:key-zxy/magpie-remote-browser-login",
   "keywords": [
     "magpie",
     "magpie-plugin",
